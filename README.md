@@ -68,6 +68,7 @@ Sessions use signed JWTs in HttpOnly, SameSite=Lax cookies. Each browser tab sen
 
 - Student registration, login, and cookie-based sessions.
 - Persisted student-to-admin support conversations with unread tracking and delivery/read receipts in both directions.
+- Students can edit or cancel in-progress service requests; cancellation credits the paid amount to their EduBridge Wallet atomically.
 - MongoDB-backed wallets, service requests, payments, and transaction complaints.
 - Paystack checkout and server-side verification for wallet funding and service purchases.
 - Admin endpoints for student status, service prices, order processing, completion remarks visible to students, and completed document uploads.

@@ -48,18 +48,25 @@ function serializeOrder(order) {
 }
 
 function serializePayment(payment) {
+  const isServiceRefund = payment.kind === "service_refund";
   const isWalletPayment = payment.reference.startsWith("WALLET-");
   return {
     id: payment.reference,
     reference: payment.reference,
     studentId: payment.userId?._id?.toString() || "",
     studentName: payment.userId?.name || "Unknown",
-    description: payment.kind === "wallet_funding" ? "Wallet funding" : payment.serviceTitle || "Service payment",
+    description: isServiceRefund
+      ? `Service cancellation refund: ${payment.serviceTitle || "Service request"}`
+      : payment.kind === "wallet_funding" ? "Wallet funding" : payment.serviceTitle || "Service payment",
     date: payment.createdAt,
     amount: payment.amountKobo / 100,
     processingFee: payment.processingFeeKobo / 100,
-    method: isWalletPayment ? "EduBridge Wallet" : "Paystack",
-    status: payment.status === "success" ? "Paid" : payment.status === "failed" ? "Failed" : "Pending",
+    method: isServiceRefund || isWalletPayment ? "EduBridge Wallet" : "Paystack",
+    status: isServiceRefund
+      ? "Credited"
+      : payment.status === "refunded"
+        ? "Refunded"
+        : payment.status === "success" ? "Paid" : payment.status === "failed" ? "Failed" : "Pending",
   };
 }
 
@@ -83,7 +90,12 @@ router.get("/dashboard", async (_request, response) => {
     const nextDate = new Date(date);
     nextDate.setUTCDate(nextDate.getUTCDate() + 1);
     const amountKobo = payments
-      .filter((payment) => payment.status === "success" && payment.createdAt >= date && payment.createdAt < nextDate)
+      .filter((payment) =>
+        payment.status === "success" &&
+        payment.kind !== "service_refund" &&
+        payment.createdAt >= date &&
+        payment.createdAt < nextDate
+      )
       .reduce((total, payment) => total + payment.amountKobo, 0);
     return {
       day: new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone: "UTC" }).format(date),
@@ -113,6 +125,10 @@ router.patch("/orders/:publicId", uploadDocument.single("document"), async (requ
     response.status(404).json({ error: "Order not found." });
     return;
   }
+  if (serviceRequest.status === "Cancelled") {
+    response.status(409).json({ error: "Cancelled requests cannot be updated." });
+    return;
+  }
 
   const { status } = request.body || {};
   const remark = normalizeAdminRemark(request.body?.remark);
@@ -132,10 +148,16 @@ router.patch("/orders/:publicId", uploadDocument.single("document"), async (requ
 
   const session = await mongoose.startSession();
   let updatedRequest;
+  let cancelledDuringUpdate = false;
   try {
     await session.withTransaction(async () => {
+      cancelledDuringUpdate = false;
       const currentRequest = await ServiceRequest.findById(serviceRequest._id).session(session);
       if (!currentRequest) throw new Error("Order no longer exists.");
+      if (currentRequest.status === "Cancelled") {
+        cancelledDuringUpdate = true;
+        return;
+      }
 
       const previousStatus = currentRequest.status;
       const previousRemark = currentRequest.adminRemark || "";
@@ -178,6 +200,10 @@ router.patch("/orders/:publicId", uploadDocument.single("document"), async (requ
     });
   } finally {
     await session.endSession();
+  }
+  if (cancelledDuringUpdate) {
+    response.status(409).json({ error: "Cancelled requests cannot be updated." });
+    return;
   }
   const populated = await ServiceRequest.findById(updatedRequest._id)
     .populate({ path: "userId", select: "name email phone" })

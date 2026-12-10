@@ -12,7 +12,7 @@ const paymentSchema = new mongoose.Schema(
     customerEmail: { type: String, required: true },
     kind: {
       type: String,
-      enum: ["wallet_funding", "service_payment"],
+      enum: ["wallet_funding", "service_payment", "service_refund"],
       required: true,
     },
     amountKobo: { type: Number, required: true, min: 1 },
@@ -21,7 +21,7 @@ const paymentSchema = new mongoose.Schema(
     currency: { type: String, required: true, default: "NGN" },
     status: {
       type: String,
-      enum: ["pending", "success", "failed"],
+      enum: ["pending", "success", "failed", "refunded"],
       default: "pending",
       index: true,
     },

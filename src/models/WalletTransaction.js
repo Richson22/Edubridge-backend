@@ -17,7 +17,7 @@ const walletTransactionSchema = new mongoose.Schema(
     reference: { type: String, required: true },
     kind: {
       type: String,
-      enum: ["funding", "service_payment"],
+      enum: ["funding", "service_payment", "service_refund"],
       required: true,
     },
     description: { type: String, required: true },
