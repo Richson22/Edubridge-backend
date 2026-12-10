@@ -46,6 +46,7 @@ router.get("/", requireAuth, async (request, response) => {
       date: serviceRequest.createdAt,
       amountKobo: serviceRequest.amountKobo,
       status: serviceRequest.status,
+      remark: serviceRequest.adminRemark || "",
       paymentMethod: serviceRequest.paymentMethod,
       details: serviceRequest.details,
     })),

@@ -4,8 +4,9 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env.js";
-import { requireAuth, SESSION_COOKIE } from "../middleware/require-auth.js";
+import { requireAuth } from "../middleware/require-auth.js";
 import { sendPasswordResetEmail } from "../services/resend.js";
+import { getSessionCookieName } from "../utils/session-cookie.js";
 import User from "../models/User.js";
 
 const router = Router();
@@ -52,7 +53,16 @@ function publicUser(user) {
   };
 }
 
-function setSessionCookie(response, user, rememberMe = false) {
+function getRequestSessionCookieName(request, response) {
+  const cookieName = getSessionCookieName(request.get("x-edubridge-tab"));
+  if (!cookieName) {
+    response.status(400).json({ error: "This browser tab has an invalid session. Reload the page and try again." });
+    return null;
+  }
+  return cookieName;
+}
+
+function setSessionCookie(response, cookieName, user, rememberMe = false) {
   const maxAge = rememberMe ? 30 * DAY_MS : DAY_MS;
   const token = jwt.sign(
     { sub: user.id, sessionVersion: user.sessionVersion || 0 },
@@ -60,7 +70,7 @@ function setSessionCookie(response, user, rememberMe = false) {
     { algorithm: "HS256", expiresIn: rememberMe ? "30d" : "1d" },
   );
 
-  response.cookie(SESSION_COOKIE, token, { ...cookieOptions(), maxAge });
+  response.cookie(cookieName, token, { ...cookieOptions(), maxAge });
 }
 
 function validEmail(email) {
@@ -70,6 +80,9 @@ function validEmail(email) {
 }
 
 router.post("/register", authLimiter, async (request, response, next) => {
+  const cookieName = getRequestSessionCookieName(request, response);
+  if (!cookieName) return;
+
   const { name, email, password } = request.body || {};
   const normalizedName = typeof name === "string" ? name.trim().replace(/\s+/g, " ") : "";
   const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
@@ -97,7 +110,7 @@ router.post("/register", authLimiter, async (request, response, next) => {
       passwordHash,
     });
 
-    setSessionCookie(response, user);
+    setSessionCookie(response, cookieName, user);
     response.status(201).json({ user: publicUser(user) });
   } catch (error) {
     if (error?.code === 11000) {
@@ -109,6 +122,9 @@ router.post("/register", authLimiter, async (request, response, next) => {
 });
 
 router.post("/login", authLimiter, async (request, response) => {
+  const cookieName = getRequestSessionCookieName(request, response);
+  if (!cookieName) return;
+
   const { email, password, rememberMe } = request.body || {};
   const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
 
@@ -123,7 +139,7 @@ router.post("/login", authLimiter, async (request, response) => {
     return;
   }
 
-  setSessionCookie(response, user, rememberMe === true);
+  setSessionCookie(response, cookieName, user, rememberMe === true);
   response.status(200).json({ user: publicUser(user) });
 });
 
@@ -209,8 +225,10 @@ router.post("/reset-password", passwordResetLimiter, async (request, response) =
   response.status(200).json({ message: "Your password has been updated. Sign in with your new password." });
 });
 
-router.post("/logout", (_request, response) => {
-  response.clearCookie(SESSION_COOKIE, cookieOptions());
+router.post("/logout", (request, response) => {
+  const cookieName = getRequestSessionCookieName(request, response);
+  if (!cookieName) return;
+  response.clearCookie(cookieName, cookieOptions());
   response.status(200).json({ message: "Signed out." });
 });
 

@@ -24,6 +24,7 @@ const serviceRequestSchema = new mongoose.Schema(
       enum: ["In Progress", "Completed", "Rejected"],
       default: "In Progress",
     },
+    adminRemark: { type: String, default: "", maxlength: 500 },
     paymentMethod: { type: String, required: true },
     attachment: {
       fileName: String,

@@ -62,11 +62,12 @@ npm run admin:promote -- admin@example.com
 - `POST /api/auth/logout` clears the session cookie.
 - `GET /api/auth/me` returns the current signed-in user.
 
-Sessions use a signed JWT in an HttpOnly, SameSite=Lax cookie. Passwords are hashed before storage. Public registration always creates a student account; do not accept a role from the client. Admin roles must be granted through a trusted administrative process.
+Sessions use signed JWTs in HttpOnly, SameSite=Lax cookies. Each browser tab sends a random tab ID, so logging in or out in one tab does not replace another tab's session. Passwords are hashed before storage. Public registration always creates a student account; do not accept a role from the client. Admin roles must be granted through a trusted administrative process.
 
 ## API features
 
 - Student registration, login, and cookie-based sessions.
+- Persisted student-to-admin support conversations with unread tracking and delivery/read receipts in both directions.
 - MongoDB-backed wallets, service requests, payments, and transaction complaints.
 - Paystack checkout and server-side verification for wallet funding and service purchases.
-- Admin endpoints for student status, service prices, order processing, and completed document uploads.
+- Admin endpoints for student status, service prices, order processing, completion remarks visible to students, and completed document uploads.

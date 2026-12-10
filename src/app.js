@@ -4,7 +4,9 @@ import express from "express";
 import helmet from "helmet";
 import { env } from "./config/env.js";
 import adminRouter from "./routes/admin.routes.js";
+import adminChatRouter from "./routes/admin-chat.routes.js";
 import authRouter from "./routes/auth.routes.js";
+import chatRouter from "./routes/chat.routes.js";
 import dashboardRouter from "./routes/dashboard.routes.js";
 import healthRouter from "./routes/health.routes.js";
 import paymentRouter from "./routes/payment.routes.js";
@@ -26,8 +28,10 @@ app.use(express.json({
 app.use(cookieParser());
 
 app.use("/api/health", healthRouter);
+app.use("/api/admin/chat", adminChatRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/auth", authRouter);
+app.use("/api/chat", chatRouter);
 app.use("/api/dashboard", dashboardRouter);
 app.use("/api/payments", paymentRouter);
 

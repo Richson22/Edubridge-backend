@@ -1,11 +1,15 @@
 import jwt from "jsonwebtoken";
 import { env } from "../config/env.js";
 import User from "../models/User.js";
-
-export const SESSION_COOKIE = "edubridge_session";
+import { getSessionCookieName } from "../utils/session-cookie.js";
 
 export async function requireAuth(request, response, next) {
-  const token = request.cookies?.[SESSION_COOKIE];
+  const cookieName = getSessionCookieName(request.get("x-edubridge-tab"));
+  if (!cookieName) {
+    response.status(400).json({ error: "This browser tab has an invalid session. Reload the page and sign in again." });
+    return;
+  }
+  const token = request.cookies?.[cookieName];
 
   if (!token) {
     response.status(401).json({ error: "Sign in to continue." });

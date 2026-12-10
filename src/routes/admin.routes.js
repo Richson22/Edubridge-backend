@@ -7,6 +7,7 @@ import Payment from "../models/Payment.js";
 import ServiceRequest from "../models/ServiceRequest.js";
 import Service from "../models/Service.js";
 import User from "../models/User.js";
+import { normalizeAdminRemark } from "../utils/admin-remark.js";
 import { ensureServiceCatalog, serializeService } from "../services/service-catalog.js";
 
 const router = Router();
@@ -40,6 +41,7 @@ function serializeOrder(order) {
     date: order.createdAt,
     amount: order.amountKobo / 100,
     status: order.status,
+    remark: order.adminRemark || "",
     file: order.completedDocument?.fileName || "",
     details: order.details || {},
   };
@@ -113,9 +115,14 @@ router.patch("/orders/:publicId", uploadDocument.single("document"), async (requ
   }
 
   const { status } = request.body || {};
+  const remark = normalizeAdminRemark(request.body?.remark);
   const validStatuses = ["In Progress", "Completed", "Rejected"];
   if (status !== undefined && !validStatuses.includes(status)) {
     response.status(400).json({ error: "Choose a valid order status." });
+    return;
+  }
+  if (remark === null) {
+    response.status(400).json({ error: "Enter a remark of no more than 500 characters." });
     return;
   }
   if (request.file && !isValidDocument(request.file)) {
@@ -131,6 +138,7 @@ router.patch("/orders/:publicId", uploadDocument.single("document"), async (requ
       if (!currentRequest) throw new Error("Order no longer exists.");
 
       const previousStatus = currentRequest.status;
+      const previousRemark = currentRequest.adminRemark || "";
       if (status) currentRequest.status = status;
       if (request.file) {
         currentRequest.completedDocument = {
@@ -140,17 +148,30 @@ router.patch("/orders/:publicId", uploadDocument.single("document"), async (requ
         };
         currentRequest.status = "Completed";
       }
+      if (currentRequest.status === "Completed" && remark !== undefined) {
+        currentRequest.adminRemark = remark;
+      } else if (previousStatus === "Completed" && currentRequest.status !== "Completed") {
+        currentRequest.adminRemark = "";
+      }
+      const remarkChanged = (currentRequest.adminRemark || "") !== previousRemark;
 
       await currentRequest.save({ session });
-      if (currentRequest.status !== previousStatus || request.file) {
+      if (currentRequest.status !== previousStatus || request.file || remarkChanged) {
         const completed = currentRequest.status === "Completed";
+        const remarkOnlyUpdate = currentRequest.status === previousStatus && !request.file && remarkChanged;
+        const notificationTitle = remarkOnlyUpdate ? "Service remark updated" : completed ? "Service completed" : "Request updated";
+        const notificationText = remarkOnlyUpdate
+          ? currentRequest.adminRemark
+            ? `Admin remark for ${currentRequest.service}: ${currentRequest.adminRemark}`
+            : `The admin removed the remark for ${currentRequest.service}.`
+          : completed
+            ? `Your ${currentRequest.service} request is complete${request.file ? " and your document is ready to download." : "."}${currentRequest.adminRemark ? ` Admin remark: ${currentRequest.adminRemark}` : ""}`
+            : `Your ${currentRequest.service} request is now ${currentRequest.status}.`;
         await Notification.create([{
           userId: currentRequest.userId,
           type: "service_update",
-          title: completed ? "Service completed" : "Request updated",
-          text: completed
-            ? `Your ${currentRequest.service} request is complete${request.file ? " and your document is ready to download." : "."}`
-            : `Your ${currentRequest.service} request is now ${currentRequest.status}.`,
+          title: notificationTitle,
+          text: notificationText.slice(0, 500),
         }], { session });
       }
       updatedRequest = currentRequest;
