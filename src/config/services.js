@@ -1,0 +1,16 @@
+export const serviceDefinitions = Object.freeze([
+  { serviceId: "s1", title: "JAMB Admission Letter", category: "JAMB" },
+  { serviceId: "s2", title: "JAMB Original Result", category: "JAMB" },
+  { serviceId: "s3", title: "JAMB Result on CAPS", category: "JAMB" },
+  { serviceId: "s4", title: "JAMB Reprinting Services", category: "JAMB" },
+  { serviceId: "s5", title: "Change of Course (Payment Only)", category: "JAMB" },
+  { serviceId: "s6", title: "Retrieve JAMB Profile Code", category: "JAMB" },
+  { serviceId: "s7", title: "Retrieve JAMB Registration Number", category: "JAMB" },
+  { serviceId: "s8", title: "Check Admission Status", category: "Admission" },
+  { serviceId: "s9", title: "Admission Status With Picture", category: "Admission" },
+  { serviceId: "s10", title: "Accept or Reject Admission", category: "Admission" },
+  { serviceId: "s11", title: "O’Level Upload", category: "O’Level", requiresAttachment: true },
+  { serviceId: "s12", title: "O’Level Confirmation", category: "O’Level" },
+  { serviceId: "s13", title: "NIN Validation", category: "NIN" },
+  { serviceId: "s14", title: "PIN Vending", category: "PIN" },
+]);
