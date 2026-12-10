@@ -23,7 +23,7 @@ Node.js API foundation for the EduBridge React app, using Express and MongoDB th
    npm run dev
    ```
 
-The API listens on port `4000` by default. `GET /api/health` returns the API and MongoDB readiness status. The Vite origins in `.env.example` are allowed for local development.
+The API listens on port `4000` by default. `GET /api/health` returns the API and MongoDB readiness status. `CLIENT_ORIGINS` must include the local Vite origins and the production frontend origin. The frontend proxies API requests through its own origin so browser session cookies work on mobile and desktop.
 
 ## Email and password recovery
 
