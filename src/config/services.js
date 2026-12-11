@@ -9,7 +9,7 @@ export const serviceDefinitions = Object.freeze([
   { serviceId: "s8", title: "Check Admission Status", category: "Admission" },
   { serviceId: "s9", title: "Admission Status With Picture", category: "Admission" },
   { serviceId: "s10", title: "Accept or Reject Admission", category: "Admission" },
-  { serviceId: "s11", title: "O’Level Upload", category: "O’Level", requiresAttachment: true },
+  { serviceId: "s11", title: "O’Level Upload", category: "O’Level" },
   { serviceId: "s12", title: "O’Level Confirmation", category: "O’Level" },
   { serviceId: "s13", title: "NIN Validation", category: "NIN" },
   { serviceId: "s14", title: "PIN Vending", category: "PIN" },
