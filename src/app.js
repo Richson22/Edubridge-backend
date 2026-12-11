@@ -10,6 +10,8 @@ import chatRouter from "./routes/chat.routes.js";
 import dashboardRouter from "./routes/dashboard.routes.js";
 import healthRouter from "./routes/health.routes.js";
 import paymentRouter from "./routes/payment.routes.js";
+import paymentIssuesRouter from "./routes/payment-issues.routes.js";
+import adminPaymentIssuesRouter from "./routes/admin-payment-issues.routes.js";
 
 const app = express();
 
@@ -34,6 +36,8 @@ app.use("/api/auth", authRouter);
 app.use("/api/chat", chatRouter);
 app.use("/api/dashboard", dashboardRouter);
 app.use("/api/payments", paymentRouter);
+app.use("/api/payment-issues", paymentIssuesRouter);
+app.use("/api/admin/payment-issues", adminPaymentIssuesRouter);
 
 app.use((_request, response) => {
   response.status(404).json({ error: "Route not found." });

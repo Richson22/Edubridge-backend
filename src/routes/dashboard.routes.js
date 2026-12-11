@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import Complaint from "../models/Complaint.js";
 import Notification from "../models/Notification.js";
 import Payment from "../models/Payment.js";
+import Refund from "../models/Refund.js";
 import ServiceRequest from "../models/ServiceRequest.js";
 import Service from "../models/Service.js";
 import Wallet from "../models/Wallet.js";
@@ -80,6 +81,7 @@ router.get("/", requireAuth, async (request, response) => {
       })),
     notifications: notifications.map((notification) => ({
       id: notification._id,
+      type: notification.type,
       title: notification.title,
       text: notification.text,
       read: notification.read,
@@ -94,6 +96,23 @@ router.get("/", requireAuth, async (request, response) => {
       message: complaint.message,
       date: complaint.createdAt,
       status: complaint.status,
+    })),
+  });
+});
+
+router.get("/notifications", requireAuth, async (request, response) => {
+  const notifications = await Notification.find({ userId: request.user._id })
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .lean();
+  response.status(200).json({
+    notifications: notifications.map((notification) => ({
+      id: notification._id,
+      type: notification.type,
+      title: notification.title,
+      text: notification.text,
+      read: notification.read,
+      createdAt: notification.createdAt,
     })),
   });
 });
@@ -160,7 +179,7 @@ router.post("/requests/:publicId/cancel", requireAuth, async (request, response)
         failure = { status: 404, error: "The service request could not be found." };
         return;
       }
-      if (serviceRequest.status !== "In Progress") {
+      if (serviceRequest.status !== "In Progress" || serviceRequest.refundPending) {
         failure = { status: 409, error: "Only requests that are still in progress can be cancelled." };
         return;
       }
@@ -204,6 +223,18 @@ router.post("/requests/:publicId/cancel", requireAuth, async (request, response)
         verifiedAt: createdAt,
       }], { session });
 
+      const [refundRecord] = await Refund.create([{
+        originalPaymentId: originalPayment._id,
+        reference,
+        userId: request.user._id,
+        amountKobo: serviceRequest.amountKobo,
+        currency: originalPayment.currency,
+        method: "wallet",
+        status: "processed",
+        reason: "Student cancelled an eligible in-progress service request.",
+        processedAt: createdAt,
+      }], { session });
+
       const wallet = await Wallet.findOneAndUpdate(
         { userId: request.user._id },
         { $inc: { balanceKobo: serviceRequest.amountKobo } },
@@ -224,6 +255,7 @@ router.post("/requests/:publicId/cancel", requireAuth, async (request, response)
       originalPayment.status = "refunded";
       await originalPayment.save({ session });
       cancelledRequest.refundPaymentId = refundPayment._id;
+      cancelledRequest.refundId = refundRecord._id;
       await cancelledRequest.save({ session });
 
       const [notification] = await Notification.create([{

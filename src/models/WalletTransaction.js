@@ -17,13 +17,15 @@ const walletTransactionSchema = new mongoose.Schema(
     reference: { type: String, required: true },
     kind: {
       type: String,
-      enum: ["funding", "service_payment", "service_refund"],
+      enum: ["funding", "service_payment", "service_refund", "adjustment"],
       required: true,
     },
     description: { type: String, required: true },
     amountKobo: { type: Number, required: true },
     processingFeeKobo: { type: Number, required: true, default: 0, min: 0 },
     paymentMethod: { type: String, required: true },
+    adjustedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    adjustmentReason: { type: String, maxlength: 1000 },
   },
   { timestamps: true },
 );

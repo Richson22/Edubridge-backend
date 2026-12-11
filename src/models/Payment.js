@@ -12,7 +12,7 @@ const paymentSchema = new mongoose.Schema(
     customerEmail: { type: String, required: true },
     kind: {
       type: String,
-      enum: ["wallet_funding", "service_payment", "service_refund"],
+      enum: ["wallet_funding", "service_payment", "service_refund", "wallet_adjustment"],
       required: true,
     },
     amountKobo: { type: Number, required: true, min: 1 },
@@ -35,7 +35,16 @@ const paymentSchema = new mongoose.Schema(
     },
     authorizationUrl: String,
     channel: String,
+    gatewayTransactionId: Number,
     verifiedAt: Date,
+    reconciliationHistory: [{
+      adminId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+      issueId: { type: mongoose.Schema.Types.ObjectId, ref: "PaymentIssue" },
+      reason: { type: String, required: true, maxlength: 1000 },
+      verifiedAt: { type: Date, required: true },
+      gatewayTransactionId: { type: String, default: "" },
+      outcome: { type: String, enum: ["verified", "fulfilled", "pending", "failed"], required: true },
+    }],
   },
   { timestamps: true },
 );

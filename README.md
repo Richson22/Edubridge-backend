@@ -6,6 +6,7 @@ Node.js API foundation for the EduBridge React app, using Express and MongoDB th
 
 - Node.js 20 or newer
 - MongoDB running locally, or a MongoDB connection URI
+- MongoDB configured as a replica set for wallet and payment transactions
 
 ## Run locally
 
@@ -41,9 +42,15 @@ node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'
 
 The backend uses Paystack's server-side transaction initialization and verification. Set `PAYSTACK_MODE=live` with a live secret key (`sk_live_...`) for production, or set `PAYSTACK_MODE=test` with a test secret key (`sk_test_...`) for test transactions. The key must remain in the backend `.env`; never put it in frontend variables or source control. Payments remain unavailable until `PAYSTACK_SECRET_KEY` is configured.
 
-Set the Paystack webhook URL to `https://<your-api-domain>/api/payments/webhook`. The frontend origin must also be listed in `CLIENT_ORIGINS` so the backend can create the payment callback URL.
+Set the Paystack webhook URL to `https://<your-api-domain>/api/payments/webhook`. The backend verifies webhook signatures and confirms successful/failed charges directly with Paystack, in addition to processing Paystack refund status events. The frontend origin must also be listed in `CLIENT_ORIGINS` so the backend can create the payment callback URL.
 
 Wallet top-ups add a 2% fee to the Paystack charge while crediting only the amount requested. Service purchases do not add a processing fee. Services are unavailable until an admin sets a price and enables them in the Admin dashboard.
+
+Students can submit and track payment reports from the dashboard. Reports are bound to the signed-in student; optional receipts are restricted to PDF/JPG/PNG files up to 5 MB and are only exposed to administrators. Admin reconciliation verifies the transaction directly with Paystack before fulfilling a pending payment. Wallet ledger entries are uniquely tied to their payment record to prevent duplicate credits.
+
+Admins can also enter a recorded Paystack reference from Admin → Payments to check it directly with Paystack. A verified wallet top-up is credited only if its ledger entry is missing; a verified service payment creates its missing request. This action requires an audit reason and does not provide an arbitrary manual-credit control.
+
+Admins can initiate full refunds for eligible, verified payments from a payment issue. Paystack charges are refunded through Paystack and remain pending until a signed refund event confirms the result. If Paystack marks a refund `needs-attention`, an admin can submit the customer's account number and Paystack bank ID to continue processing; EduBridge does not persist those details, but audits who submitted them and when. Wallet-paid service requests are refunded to the EduBridge Wallet. Refunding a wallet top-up reserves the credited principal from the student's available wallet balance before the provider refund is requested; the refund cannot start if those funds are no longer available.
 
 ## Admin access
 
@@ -70,6 +77,6 @@ Sessions use signed JWTs in HttpOnly, SameSite=Lax cookies. Each browser tab sen
 - Persisted student-to-admin support conversations with unread tracking and delivery/read receipts in both directions.
 - Students can edit or cancel in-progress service requests; cancellation credits the paid amount to their EduBridge Wallet atomically.
 - Student dashboard totals show confirmed wallet top-ups and service payments, including Paystack purchases and excluding refunded payments.
-- MongoDB-backed wallets, service requests, payments, and transaction complaints.
+- MongoDB-backed wallets, service requests, payments, transaction complaints, payment issues, refund records, and reconciliation audit history.
 - Paystack checkout and server-side verification for wallet funding and service purchases.
 - Admin endpoints for student status, service prices, order processing, completion remarks visible to students, and completed document uploads.

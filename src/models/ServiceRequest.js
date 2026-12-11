@@ -20,6 +20,8 @@ const serviceRequestSchema = new mongoose.Schema(
       ref: "Payment",
       default: null,
     },
+    refundPending: { type: Boolean, default: false },
+    refundId: { type: mongoose.Schema.Types.ObjectId, ref: "Refund", default: null },
     serviceId: { type: String, required: true },
     service: { type: String, required: true },
     details: { type: mongoose.Schema.Types.Mixed, default: {} },

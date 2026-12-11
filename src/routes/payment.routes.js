@@ -12,7 +12,8 @@ import Wallet from "../models/Wallet.js";
 import WalletTransaction from "../models/WalletTransaction.js";
 import { serviceDefinitions } from "../config/services.js";
 import { ensureServiceCatalog } from "../services/service-catalog.js";
-import { notifyAdminsOfPaidServiceRequest } from "../services/admin-service-email.js";
+import { applyVerifiedPayment } from "../services/payment-fulfillment.js";
+import { processPaystackRefundWebhook } from "../services/payment-refunds.js";
 import {
   initializePaystackPayment,
   newPaymentReference,
@@ -78,6 +79,10 @@ function publicAttachment(file) {
   };
 }
 
+function createRequestId() {
+  return `EB-${newPaymentReference("").replace(/-/g, "").slice(0, 12).toUpperCase()}`;
+}
+
 async function servicePayload(serviceId, detailsInput, file) {
   const definition = serviceDefinitions.find((item) => item.serviceId === serviceId);
   if (!definition) return { error: "Choose an available EduBridge service." };
@@ -109,123 +114,6 @@ function callbackUrl(request) {
   const origin = request.get("origin");
   if (!origin || !env.clientOrigins.includes(origin)) return null;
   return new URL("/dashboard", origin).toString();
-}
-
-function createRequestId() {
-  return `EB-${newPaymentReference("").replace(/-/g, "").slice(0, 12).toUpperCase()}`;
-}
-
-function formatNaira(amountKobo) {
-  return `₦${(amountKobo / 100).toLocaleString("en-NG")}`;
-}
-
-async function fulfillPaidPayment(paymentId, gatewayData) {
-  const session = await mongoose.startSession();
-  let result;
-  let createdServiceRequest;
-
-  try {
-    await session.withTransaction(async () => {
-      const payment = await Payment.findById(paymentId)
-        .select("+attachment.data")
-        .session(session);
-      if (!payment) throw new PaymentError("Payment record was not found.", 404);
-      if (payment.status === "success") {
-        result = payment;
-        return;
-      }
-      if (payment.status !== "pending") {
-        throw new PaymentError("This payment cannot be completed.", 409);
-      }
-
-      if (payment.kind === "wallet_funding") {
-        await Wallet.findOneAndUpdate(
-          { userId: payment.userId },
-          { $inc: { balanceKobo: payment.baseAmountKobo } },
-          { upsert: true, new: true, setDefaultsOnInsert: true, session },
-        );
-        await WalletTransaction.create([{
-          userId: payment.userId,
-          paymentId: payment._id,
-          reference: payment.reference,
-          kind: "funding",
-          description: "Wallet funding",
-          amountKobo: payment.baseAmountKobo,
-          processingFeeKobo: payment.processingFeeKobo,
-          paymentMethod: "Paystack",
-        }], { session });
-        await Notification.create([{
-          userId: payment.userId,
-          type: "wallet_funding",
-          title: "Wallet funded",
-          text: `${formatNaira(payment.baseAmountKobo)} has been added to your EduBridge Wallet.`,
-        }], { session });
-      } else {
-        const [serviceRequest] = await ServiceRequest.create([{
-          publicId: createRequestId(),
-          userId: payment.userId,
-          paymentId: payment._id,
-          serviceId: payment.serviceId,
-          service: payment.serviceTitle,
-          details: payment.details,
-          amountKobo: payment.amountKobo,
-          status: "In Progress",
-          paymentMethod: "Paystack",
-          attachment: payment.attachment,
-        }], { session });
-        createdServiceRequest = serviceRequest;
-        await Notification.create([{
-          userId: payment.userId,
-          type: "service_request",
-          title: "Service request submitted",
-          text: `Your payment for ${payment.serviceTitle} was confirmed and your request is in progress.`,
-        }], { session });
-      }
-
-      payment.status = "success";
-      payment.channel = gatewayData.channel || "";
-      payment.verifiedAt = new Date();
-      payment.attachment = undefined;
-      await payment.save({ session });
-      result = payment;
-    });
-  } finally {
-    await session.endSession();
-  }
-
-  if (createdServiceRequest) {
-    notifyAdminsOfPaidServiceRequest(createdServiceRequest);
-  }
-
-  return result;
-}
-
-async function applyVerifiedPayment(reference, gatewayData) {
-  const payment = await Payment.findOne({ reference });
-  if (!payment) throw new PaymentError("Payment reference was not found.", 404);
-  if (payment.status === "success") return { status: "success" };
-  if (gatewayData.reference !== payment.reference) {
-    throw new PaymentError("Payment reference did not match.");
-  }
-  if (gatewayData.amount !== payment.amountKobo || gatewayData.currency !== "NGN") {
-    throw new PaymentError("Payment amount or currency did not match.");
-  }
-  if (
-    gatewayData.customer?.email &&
-    gatewayData.customer.email.toLowerCase() !== payment.customerEmail
-  ) {
-    throw new PaymentError("The payment email did not match the account.");
-  }
-  if (gatewayData.status !== "success") {
-    if (gatewayData.status === "failed") {
-      await Payment.updateOne({ _id: payment._id, status: "pending" }, { $set: { status: "failed" } });
-      return { status: "failed" };
-    }
-    return { status: "pending" };
-  }
-
-  await fulfillPaidPayment(payment._id, gatewayData);
-  return { status: "success" };
 }
 
 function respondPaymentError(response, error) {
@@ -452,7 +340,18 @@ router.post("/webhook", async (request, response) => {
     return;
   }
 
-  if (request.body?.event !== "charge.success") {
+  if (typeof request.body?.event === "string" && request.body.event.startsWith("refund.")) {
+    try {
+      await processPaystackRefundWebhook(request.body.event, request.body.data);
+      response.status(200).json({ received: true });
+    } catch (error) {
+      respondPaymentError(response, error);
+    }
+    return;
+  }
+
+  const paymentEvent = request.body?.event;
+  if (paymentEvent !== "charge.success" && paymentEvent !== "charge.failed") {
     response.status(200).json({ received: true });
     return;
   }
@@ -470,7 +369,7 @@ router.post("/webhook", async (request, response) => {
       return;
     }
     const gatewayData = await verifyPaystackPayment(reference);
-    await applyVerifiedPayment(reference, gatewayData);
+    await applyVerifiedPayment(reference, gatewayData, { allowFailed: true });
     response.status(200).json({ received: true });
   } catch (error) {
     respondPaymentError(response, error);

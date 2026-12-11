@@ -1,17 +1,28 @@
 import { Router } from "express";
 import mongoose from "mongoose";
 import multer from "multer";
+import rateLimit from "express-rate-limit";
 import { requireAuth, requireRole } from "../middleware/require-auth.js";
 import Notification from "../models/Notification.js";
 import Payment from "../models/Payment.js";
 import ServiceRequest from "../models/ServiceRequest.js";
 import Service from "../models/Service.js";
 import User from "../models/User.js";
+import Wallet from "../models/Wallet.js";
+import WalletTransaction from "../models/WalletTransaction.js";
 import { normalizeAdminRemark } from "../utils/admin-remark.js";
 import { ensureServiceCatalog, serializeService } from "../services/service-catalog.js";
+import { applyVerifiedPayment } from "../services/payment-fulfillment.js";
+import { PaymentError, verifyPaystackPayment } from "../services/paystack.js";
 
 const router = Router();
 router.use(requireAuth, requireRole("admin"));
+const adminPaymentVerificationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 const uploadDocument = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024, files: 1 },
@@ -49,21 +60,26 @@ function serializeOrder(order) {
 
 function serializePayment(payment) {
   const isServiceRefund = payment.kind === "service_refund";
+  const isWalletAdjustment = payment.kind === "wallet_adjustment";
   const isWalletPayment = payment.reference.startsWith("WALLET-");
   return {
     id: payment.reference,
     reference: payment.reference,
     studentId: payment.userId?._id?.toString() || "",
     studentName: payment.userId?.name || "Unknown",
-    description: isServiceRefund
+    description: isWalletAdjustment
+      ? "Wallet adjustment"
+      : isServiceRefund
       ? `Service cancellation refund: ${payment.serviceTitle || "Service request"}`
       : payment.kind === "wallet_funding" ? "Wallet funding" : payment.serviceTitle || "Service payment",
     date: payment.createdAt,
     amount: payment.amountKobo / 100,
     processingFee: payment.processingFeeKobo / 100,
-    method: isServiceRefund || isWalletPayment ? "EduBridge Wallet" : "Paystack",
+    method: isServiceRefund || isWalletAdjustment || isWalletPayment ? "EduBridge Wallet" : "Paystack",
     status: isServiceRefund
       ? "Credited"
+      : isWalletAdjustment
+        ? "Adjusted"
       : payment.status === "refunded"
         ? "Refunded"
         : payment.status === "success" ? "Paid" : payment.status === "failed" ? "Failed" : "Pending",
@@ -93,6 +109,7 @@ router.get("/dashboard", async (_request, response) => {
       .filter((payment) =>
         payment.status === "success" &&
         payment.kind !== "service_refund" &&
+        payment.kind !== "wallet_adjustment" &&
         payment.createdAt >= date &&
         payment.createdAt < nextDate
       )
@@ -119,6 +136,95 @@ router.get("/dashboard", async (_request, response) => {
   });
 });
 
+router.post("/payments/verify-reference", adminPaymentVerificationLimiter, async (request, response) => {
+  const reference = typeof request.body?.reference === "string" ? request.body.reference.trim() : "";
+  const reason = typeof request.body?.reason === "string" ? request.body.reason.trim() : "";
+  if (!reference || reference.length > 100) {
+    response.status(400).json({ error: "Enter a valid payment reference." });
+    return;
+  }
+  if (!reason || reason.length > 1000) {
+    response.status(400).json({ error: "Enter an audit reason of no more than 1000 characters." });
+    return;
+  }
+
+  try {
+    const payment = await Payment.findOne({ reference });
+    if (!payment) {
+      response.status(404).json({ error: "No EduBridge payment record was found for this reference." });
+      return;
+    }
+    if (
+      !["wallet_funding", "service_payment"].includes(payment.kind) ||
+      payment.reference.startsWith("WALLET-")
+    ) {
+      response.status(409).json({ error: "This reference is not a Paystack payment that can be reconciled." });
+      return;
+    }
+    if (payment.status === "refunded") {
+      response.status(409).json({ error: "This payment has already been refunded." });
+      return;
+    }
+
+    const existingWalletTransaction = payment.kind === "wallet_funding"
+      ? await WalletTransaction.findOne({ paymentId: payment._id })
+      : null;
+    const existingServiceRequest = payment.kind === "service_payment"
+      ? await ServiceRequest.findOne({ paymentId: payment._id })
+      : null;
+    const gatewayData = await verifyPaystackPayment(payment.reference);
+    const result = await applyVerifiedPayment(payment.reference, gatewayData, {
+      allowFailed: true,
+      adminId: request.user._id,
+      reason,
+    });
+
+    const refreshedPayment = await Payment.findById(payment._id).select(
+      "reference kind status amountKobo baseAmountKobo processingFeeKobo currency verifiedAt",
+    );
+    const [wallet, walletTransaction, serviceRequest] = await Promise.all([
+      payment.kind === "wallet_funding" ? Wallet.findOne({ userId: payment.userId }).lean() : null,
+      payment.kind === "wallet_funding"
+        ? WalletTransaction.findOne({ paymentId: payment._id }).lean()
+        : null,
+      payment.kind === "service_payment"
+        ? ServiceRequest.findOne({ paymentId: payment._id }).select("publicId status").lean()
+        : null,
+    ]);
+
+    response.status(200).json({
+      status: result.status,
+      payment: {
+        reference: refreshedPayment.reference,
+        kind: refreshedPayment.kind,
+        status: refreshedPayment.status,
+        amountKobo: refreshedPayment.amountKobo,
+        baseAmountKobo: refreshedPayment.baseAmountKobo,
+        processingFeeKobo: refreshedPayment.processingFeeKobo,
+        currency: refreshedPayment.currency,
+        verifiedAt: refreshedPayment.verifiedAt || null,
+      },
+      wallet: wallet ? {
+        balanceKobo: wallet.balanceKobo,
+        creditRecorded: Boolean(walletTransaction),
+        creditedNow: result.status === "success" && !existingWalletTransaction && Boolean(walletTransaction),
+      } : null,
+      request: serviceRequest ? {
+        id: serviceRequest.publicId,
+        status: serviceRequest.status,
+        createdNow: result.status === "success" && !existingServiceRequest,
+      } : null,
+    });
+  } catch (error) {
+    if (error instanceof PaymentError) {
+      response.status(error.status).json({ error: error.message });
+      return;
+    }
+    console.error("Admin payment verification failed:", error);
+    response.status(500).json({ error: "The payment could not be verified or reconciled." });
+  }
+});
+
 router.patch("/orders/:publicId", uploadDocument.single("document"), async (request, response) => {
   const serviceRequest = await ServiceRequest.findOne({ publicId: request.params.publicId });
   if (!serviceRequest) {
@@ -127,6 +233,10 @@ router.patch("/orders/:publicId", uploadDocument.single("document"), async (requ
   }
   if (serviceRequest.status === "Cancelled") {
     response.status(409).json({ error: "Cancelled requests cannot be updated." });
+    return;
+  }
+  if (serviceRequest.refundPending) {
+    response.status(409).json({ error: "This request cannot be updated while its refund is being processed." });
     return;
   }
 

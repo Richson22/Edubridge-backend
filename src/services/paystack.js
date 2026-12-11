@@ -107,3 +107,27 @@ export function verifyPaystackWebhookSignature(rawBody, signature) {
 export async function verifyPaystackPayment(reference) {
   return paystackRequest(`/transaction/verify/${encodeURIComponent(reference)}`);
 }
+
+export async function initiatePaystackRefund({ transaction, reference, amountKobo }) {
+  return paystackRequest("/refund", {
+    method: "POST",
+    body: JSON.stringify({
+      transaction,
+      reference,
+      amount: amountKobo,
+    }),
+  });
+}
+
+export async function retryPaystackRefundWithCustomerDetails({ refundId, accountNumber, bankId }) {
+  return paystackRequest(`/refund/retry_with_customer_details/${encodeURIComponent(refundId)}`, {
+    method: "POST",
+    body: JSON.stringify({
+      refund_account_details: {
+        currency: "NGN",
+        account_number: accountNumber,
+        bank_id: bankId,
+      },
+    }),
+  });
+}
