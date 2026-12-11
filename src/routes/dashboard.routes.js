@@ -16,7 +16,7 @@ const router = Router();
 router.get("/", requireAuth, async (request, response) => {
   const userId = request.user._id;
   await ensureServiceCatalog();
-  const [wallet, transactions, requests, complaints, notifications, services] = await Promise.all([
+  const [wallet, transactions, requests, complaints, notifications, services, paymentTotalsByKind] = await Promise.all([
     Wallet.findOneAndUpdate(
       { userId },
       { $setOnInsert: { balanceKobo: 0 } },
@@ -27,9 +27,26 @@ router.get("/", requireAuth, async (request, response) => {
     Complaint.find({ userId }).sort({ createdAt: -1 }).lean(),
     Notification.find({ userId }).sort({ createdAt: -1 }).limit(100).lean(),
     Service.find().sort({ serviceId: 1 }).lean(),
+    Payment.aggregate([
+      {
+        $match: {
+          userId,
+          status: "success",
+          kind: { $in: ["wallet_funding", "service_payment"] },
+        },
+      },
+      { $group: { _id: "$kind", totalKobo: { $sum: "$baseAmountKobo" } } },
+    ]),
   ]);
+  const paymentTotals = new Map(
+    paymentTotalsByKind.map(({ _id, totalKobo }) => [_id, totalKobo]),
+  );
 
   response.status(200).json({
+    summary: {
+      totalAddedKobo: paymentTotals.get("wallet_funding") || 0,
+      totalSpentKobo: paymentTotals.get("service_payment") || 0,
+    },
     wallet: {
       balanceKobo: wallet.balanceKobo,
       transactions: transactions.map((transaction) => ({
